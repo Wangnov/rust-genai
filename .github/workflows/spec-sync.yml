@@ -20,6 +20,9 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Test snapshot validation and drift detection
+        run: python3 scripts/test_spec_sync.py
+
       - name: Refresh official Gemini snapshots
         run: bash scripts/spec_sync.sh
 

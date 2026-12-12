@@ -32,19 +32,28 @@ SOURCES = (
 )
 
 
-def fetch_text(url: str) -> str:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+def fetch_text(url: str, kind: str) -> str:
+    accept = "application/json" if kind == "json" else "text/markdown"
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
     with urllib.request.urlopen(request, timeout=30) as response:
+        content_type = response.headers.get_content_type()
+        if kind == "text" and content_type not in {"text/markdown", "text/plain"}:
+            raise ValueError(f"Expected Markdown from {url}, received {content_type}")
         return response.read().decode("utf-8")
 
 
 def normalize_text(raw: str, kind: str) -> str:
     if kind == "json":
-        return json.dumps(json.loads(raw), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-    # ai.google.dev documentation pages can embed public site bootstrap keys in HTML.
-    # Keep the snapshot content while removing secret-scanning hits from generated files.
+        document = json.loads(raw)
+        if not document.get("openapi") or not document.get("paths"):
+            raise ValueError("Expected a nonempty OpenAPI document")
+        return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    if not re.search(r"^#\s+\S", raw, re.MULTILINE) or re.search(
+        r"<!doctype\s+html|<html[\s>]", raw, re.IGNORECASE
+    ):
+        raise ValueError("Missing Markdown guide or received an HTML page")
     sanitized = GOOGLE_API_KEY_RE.sub("REDACTED_GOOGLE_API_KEY", raw)
-    return sanitized if sanitized.endswith("\n") else sanitized + "\n"
+    return "\n".join(line.rstrip() for line in sanitized.splitlines()).rstrip() + "\n"
 
 
 def sha256_text(text: str) -> str:
@@ -109,13 +118,15 @@ def main() -> int:
         for entry in previous_manifest.get("sources", [])
     } if previous_manifest else {}
 
+    # Fetch and validate every response before touching any existing snapshot.
+    snapshots = {}
     for source in SOURCES:
         target = SPEC_DIR / source["file"]
-        normalized = normalize_text(fetch_text(source["url"]), source["kind"])
+        normalized = normalize_text(fetch_text(source["url"], source["kind"]), source["kind"])
         previous = target.read_text(encoding="utf-8") if target.exists() else None
         if previous != normalized:
             changed_files.append(source["file"])
-        target.write_text(normalized, encoding="utf-8")
+            snapshots[target] = normalized
         manifest_sources.append(
             {
                 "file": source["file"],
@@ -125,6 +136,16 @@ def main() -> int:
                 "url": source["url"],
             }
         )
+
+    report_path = SPEC_DIR / "spec-diff.md"
+    if previous_manifest and previous_manifest.get("sources") == manifest_sources:
+        generated_at = previous_manifest["generated_at"]
+        if not snapshots and report_path.exists():
+            print("Spec snapshot is already current.")
+            return 0
+
+    for target, normalized in snapshots.items():
+        target.write_text(normalized, encoding="utf-8")
 
     manifest = {
         "generated_at": generated_at,
@@ -141,7 +162,6 @@ def main() -> int:
     manifest_path.write_text(manifest_text, encoding="utf-8")
 
     report_text = render_spec_diff_report(generated_at, manifest_sources, previous_hashes)
-    report_path = SPEC_DIR / "spec-diff.md"
     previous_report = report_path.read_text(encoding="utf-8") if report_path.exists() else None
     if previous_report != report_text:
         changed_files.append("spec-diff.md")
