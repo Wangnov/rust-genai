@@ -1,10 +1,10 @@
 {
-  "generated_at": "2026-12-12T09:45:48+00:00",
+  "generated_at": "2026-12-15T02:08:31+00:00",
   "sources": [
     {
       "file": "openapi3_0.json",
       "kind": "json",
-      "sha256": "4ee9c579f5bbd3e19c37ef3c35c1c8bb2e8bb1280995ecfe6890f8f8d24375f7",
+      "sha256": "e075ff73c818cb7fa264831ebfaf4d018bd1a900327bcb669195297d2f57bc9a",
       "size_bytes": 89657,
       "url": "https://generativelanguage.googleapis.com/$discovery/OPENAPI3_0"
     },
